@@ -20,6 +20,12 @@
    | `int_bookings` | One row per booking: local date, lead time, outcome |
    | `clinic_daily_metrics` | Aggregates to clinic × local date |
 
+   Names favour readability over dbt's suggested `int_<entity>_<verb>` pattern:
+   `int_bookings_outcome` reads better than `int_bookings_outcome_resolved`.
+   `int_bookings` does the final per-booking join plus two small calculations
+   (local date, clipped lead time). Splitting it further felt like
+   over-engineering for this brief.
+
 4. **Handled unusual data in SQL and reported it in tests.** Each oddity is
    handled in a model and also counted by a `severity: warn` data test, so a
    different dataset shows its quirks in the `dbt build` log without the build

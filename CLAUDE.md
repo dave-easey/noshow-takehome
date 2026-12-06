@@ -16,7 +16,8 @@ has the brief and the column definitions; NOTES.md records the decisions.
 ## Working conventions
 
 - Follow dbt's best practices: `stg_` (rename/cast only), `int_` (one transformation
-  each, named `int_<entity>_<verb>`), marts named for the business entity.
+  each, named `int_<entity>_<what it does>`; readability beats a strict verb
+  suffix, e.g. `int_bookings_outcome`), marts named for the business entity.
   Import CTEs at the top, a `final` CTE at the bottom. Lowercase SQL.
 - One `.yml` per model, holding its description, data tests and unit tests.
 - TDD: write the dbt `unit_tests` for a behaviour first, watch them fail
