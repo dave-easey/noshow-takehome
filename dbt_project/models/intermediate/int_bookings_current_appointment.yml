@@ -1,0 +1,70 @@
+version: 2
+
+models:
+  - name: int_bookings_current_appointment
+    description: >
+      Each booking's final appointment time: the appointment_start on its latest
+      booked or rescheduled event, ordered by when the event happened
+      (occurred_at), not when it arrived. Reschedules are sometimes ingested days
+      late, so ingested_at order gives the wrong appointment. Ties on
+      occurred_at go to the later-ingested event.
+    columns:
+      - name: booking_id
+        data_tests: [unique, not_null]
+      - name: appointment_start
+        data_tests: [not_null]
+
+unit_tests:
+  - name: test_uses_booked_time_when_never_rescheduled
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b1, event_type: arrived, occurred_at: "2026-03-05 00:55:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, appointment_start: "2026-03-05 01:00:00+00"}
+
+  - name: test_uses_latest_reschedule_by_occurred_at_not_ingested_at
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00", ingested_at: "2026-03-01 10:01:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00", ingested_at: "2026-03-09 10:00:00+00", appointment_start: "2026-03-06 01:00:00+00"}
+          - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-03 10:00:00+00", ingested_at: "2026-03-03 10:01:00+00", appointment_start: "2026-03-07 01:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, appointment_start: "2026-03-07 01:00:00+00"}
+
+  - name: test_breaks_occurred_at_ties_by_latest_ingested
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {event_id: e1, booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00", ingested_at: "2026-03-02 10:01:00+00", appointment_start: "2026-03-06 01:00:00+00"}
+          - {event_id: e2, booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00", ingested_at: "2026-03-02 10:02:00+00", appointment_start: "2026-03-07 01:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, appointment_start: "2026-03-07 01:00:00+00"}
+
+  - name: test_ignores_appointment_times_on_other_event_types
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b1, event_type: something_new, occurred_at: "2026-03-02 10:00:00+00", appointment_start: "2026-03-09 01:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, appointment_start: "2026-03-05 01:00:00+00"}
+
+  - name: test_omits_bookings_with_no_appointment_time
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00"}
+    expect:
+      rows: []
