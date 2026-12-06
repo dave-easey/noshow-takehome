@@ -81,3 +81,14 @@ unit_tests:
     expect:
       rows:
         - {booking_id: b1, clinic_id: C002}
+
+  - name: test_ignores_appointment_changes_without_a_time
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, clinic_id: C001, event_type: booked, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b1, clinic_id: C001, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00", appointment_start: null}
+    expect:
+      rows:
+        - {booking_id: b1, appointment_start: "2026-03-05 01:00:00+00"}

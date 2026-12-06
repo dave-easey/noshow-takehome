@@ -50,3 +50,14 @@ unit_tests:
           - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00"}
     expect:
       rows: []
+
+  - name: test_breaks_occurred_at_ties_by_latest_ingested
+    model: int_bookings_outcome
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {event_id: e1, booking_id: b1, event_type: no_show, occurred_at: "2026-03-05 02:00:00+00", ingested_at: "2026-03-05 02:01:00+00"}
+          - {event_id: e2, booking_id: b1, event_type: arrived, occurred_at: "2026-03-05 02:00:00+00", ingested_at: "2026-03-05 02:02:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, outcome: arrived}
