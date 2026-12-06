@@ -20,10 +20,12 @@
    | `int_bookings` | One row per booking: local date, lead time, outcome |
    | `clinic_daily_metrics` | Aggregates to clinic × local date |
 
-4. **Handled unusual data in SQL and reported it in tests.** Every oddity is
+4. **Handled unusual data in SQL and reported it in tests.** Each oddity is
    handled in a model and also counted by a `severity: warn` data test, so a
    different dataset shows its quirks in the `dbt build` log without the build
-   failing (`dbt_project/tests/data_quality/`).
+   failing (`dbt_project/tests/data_quality/`). Error-severity tests are kept
+   only where the SQL guarantees the rule, such as unique keys in the
+   intermediate and mart models.
 
 ## Judgement calls and assumptions
 
@@ -58,6 +60,14 @@ What the profiling found in the sample (16,273 bookings, 37,098 events), and wha
   "each booking", and lead time describes the booking, not its outcome. Negative
   lead times (appointment before booking) are **clipped to 0** and counted by a
   warning test. There are none in the sample.
+- **Cancellations after the appointment start (171, about 8%).** These were
+  recorded up to 3 hours after the appointment was due to start. Every other
+  cancellation is at least 10 minutes before. They could be late cancellations
+  or disguised no-shows. I **count them as cancelled**, the literal reading of
+  the event, rather than reinterpret the feed. A warning test reports how many
+  there are. Counting them as no-shows instead would raise the network no-show
+  rate from about 6.9% to about 8%. That's worth raising with whoever owns the
+  feed.
 - **Rounding.** `no_show_rate` to 4 dp, `avg_lead_time_days` to 2 dp. The rate
   is blank when attended + no-shows is 0.
 
@@ -75,13 +85,23 @@ each has a unit test and a warning test):
   (`check_output.py` requires a number). Defaulting to 0 would be made up.
   These rows are flagged `is_estimated` and counted by a warning test. With no
   appointment time at all, the booking is dropped.
-- **Events after the outcome** and **bookings naming several clinics** are flagged.
-  The clinic on the latest appointment change is used.
+- **Events after the outcome** are flagged. The outcome still stands: a
+  reschedule after a cancellation moves the booking to the new date but leaves
+  it counted as cancelled, rather than reopening it.
+- **Bookings naming several clinics** are flagged. The clinic on the latest
+  appointment change is used.
 - **Unknown event types** are flagged and ignored.
-- **Whitespace and casing** in IDs and event types are normalised.
-
-Not changed: 93 reschedules don't change the appointment time. They're harmless,
-because the final appointment is the same either way.
+- **Unusable events** (no `booking_id`, or no parseable `occurred_at`) are
+  dropped in staging and counted by a warning test. Unparseable appointment
+  times become blank, so that event doesn't set an appointment.
+- **Clinic data problems.** A repeated `clinic_id` keeps one row, preferring one
+  with a valid timezone. A missing or invalid timezone (not an IANA name) is
+  treated like an unknown clinic, so its bookings are excluded. Both are
+  warned about.
+- **Whitespace** in IDs and event types is trimmed, and `event_type` is
+  lower-cased. ID casing is left alone: treating `c001` as `C001` would be a guess.
+- **Null keys** (missing `event_id` or `clinic_id`, reused event IDs) produce
+  warnings, not build failures.
 
 ## Where the AI got it wrong, and how I caught it
 
@@ -107,10 +127,20 @@ _TODO (Dave): rewrite in your own words. Draft of what actually happened:_
   Melbourne timezone. In UTC the figure was 2,539. The model wasn't affected,
   because `AT TIME ZONE` with a named zone doesn't depend on the session.
 
+- **Brittle staging tests.** The agent added error-severity `not_null` and
+  `unique` tests to staging, contradicting its own "warn, don't fail" rule. On
+  the graders' unseen dataset, one null key would have aborted the build and
+  written no file. The independent review caught it.
+- **A wrong statistic.** "93 reschedules don't change the appointment time" came
+  from a profiling query run before deduplication, so it counted resends. The
+  real figure is 0. Caught by the independent review, which re-derived every
+  number in these notes.
+
 ## How I checked the numbers
 
-- **Unit tests** (dbt `unit_tests`) for every behaviour in every model: 34 tests,
-  each written before its SQL.
+- **Unit tests** (dbt `unit_tests`) for the behaviour of every model: 43 tests.
+  Most were written before their SQL. A few were added after review to cover
+  behaviour that was already implemented.
 - **Data tests**: uniqueness and not-null on every model's key, accepted values
   on outcome, and the grain test that came with the project.
 - **Reconciliation at each step** against the profiling: 166 rows removed by
@@ -127,6 +157,14 @@ _TODO (Dave): rewrite in your own words. Draft of what actually happened:_
   event type, a date with only cancellations). Then I ran `python run.py` in a
   fresh clone: all 8 warning tests fired, `check_output.py` passed, and the
   independent check found 0 differences.
+- **An independent review**, by a separate agent given only the README and the
+  repo. It found that error-severity staging tests would abort the whole build,
+  writing no output, on a single null key or duplicate clinic row. It also found
+  the undocumented late cancellations and a wrong statistic in an earlier draft
+  of these notes. All are fixed. A second broken-data run covered null
+  `occurred_at`, `booking_id`, `event_id` and `clinic_id`, a reused `event_id`, a
+  malformed timestamp, a duplicate clinic, invalid and blank timezones, and a
+  BOM. It now finishes with warnings, and the output is unchanged.
 - **Network sense-check**: 16,225 bookings, 2,104 cancelled, 12,964 attended, 959
   no-shows. That's a 6.9% network no-show rate, which is plausible for GP
   appointments.
