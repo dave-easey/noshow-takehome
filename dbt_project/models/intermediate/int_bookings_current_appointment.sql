@@ -7,6 +7,7 @@ booking_events as (
 appointment_changes as (
     select
         booking_id,
+        clinic_id,
         appointment_start,
         occurred_at,
         ingested_at,
@@ -20,6 +21,7 @@ appointment_changes as (
 final as (
     select
         booking_id,
+        clinic_id,
         appointment_start
     from appointment_changes
     qualify row_number() over (

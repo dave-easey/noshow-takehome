@@ -3,7 +3,7 @@ version: 2
 models:
   - name: int_bookings_current_appointment
     description: >
-      Each booking's final appointment time: the appointment_start on its latest
+      Each booking's final appointment (time and clinic): taken from its latest
       booked or rescheduled event, ordered by when the event happened
       (occurred_at), not when it arrived. Reschedules are sometimes ingested days
       late, so ingested_at order gives the wrong appointment. Ties on
@@ -11,6 +11,8 @@ models:
     columns:
       - name: booking_id
         data_tests: [unique, not_null]
+      - name: clinic_id
+        data_tests: [not_null]
       - name: appointment_start
         data_tests: [not_null]
 
@@ -68,3 +70,14 @@ unit_tests:
           - {booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00"}
     expect:
       rows: []
+
+  - name: test_takes_clinic_from_latest_appointment_change
+    model: int_bookings_current_appointment
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, clinic_id: C001, event_type: booked, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b1, clinic_id: C002, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00", appointment_start: "2026-03-06 01:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, clinic_id: C002}
