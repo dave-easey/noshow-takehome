@@ -32,6 +32,7 @@ has the brief and the column definitions; NOTES.md records the decisions.
 source .venv/bin/activate
 python run.py                       # full build + export
 python check_output.py              # shape check only
+python scripts/verify_numbers.py    # recomputes the numbers in plain Python and diffs
 cd dbt_project && dbt build --select <model> --profiles-dir .
 ```
 
