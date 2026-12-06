@@ -2,7 +2,10 @@ version: 2
 
 models:
   - name: stg_clinics
-    description: One row per clinic.
+    description: >
+      One row per clinic. If clinics.csv repeats a clinic_id, one row is kept
+      (preferring one with a valid timezone). Timezones that aren't valid IANA
+      names become null, so those clinics are treated like unknown clinics.
     columns:
       - name: clinic_id
         data_tests: [unique, not_null]
@@ -10,8 +13,11 @@ models:
       - name: city
       - name: state
       - name: timezone
-        description: IANA timezone name, e.g. Australia/Perth.
-        data_tests: [not_null]
+        description: IANA timezone name, e.g. Australia/Perth. Null if missing or invalid.
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
 
 # Source fixtures use `format: sql`: see stg_booking_events.yml.
 unit_tests:
@@ -30,3 +36,48 @@ unit_tests:
     expect:
       rows:
         - {clinic_id: C001, timezone: Australia/Perth}
+
+  - name: test_treats_blank_text_as_null
+    model: stg_clinics
+    given:
+      - input: source('raw', 'clinics')
+        format: sql
+        rows: |
+          select
+              'C001' as clinic_id,
+              '' as clinic_name,
+              ' ' as city,
+              'WA' as state,
+              'Australia/Perth' as timezone
+    expect:
+      rows:
+        - {clinic_id: C001, clinic_name: null, city: null}
+
+  - name: test_nulls_timezones_that_are_not_valid_iana_names
+    model: stg_clinics
+    given:
+      - input: source('raw', 'clinics')
+        format: sql
+        rows: |
+          select
+              'C001' as clinic_id,
+              'Quokka Bay Medical' as clinic_name,
+              'Perth' as city,
+              'WA' as state,
+              'Australia/Nowhere' as timezone
+    expect:
+      rows:
+        - {clinic_id: C001, timezone: null}
+
+  - name: test_keeps_one_row_per_clinic_preferring_a_valid_timezone
+    model: stg_clinics
+    given:
+      - input: source('raw', 'clinics')
+        format: sql
+        rows: |
+          select 'C001' as clinic_id, 'A' as clinic_name, 'Perth' as city, 'WA' as state, 'Bad/Zone' as timezone
+          union all
+          select 'C001', 'B', 'Perth', 'WA', 'Australia/Perth'
+    expect:
+      rows:
+        - {clinic_id: C001, clinic_name: B, timezone: Australia/Perth}

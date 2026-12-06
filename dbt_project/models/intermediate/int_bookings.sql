@@ -25,9 +25,11 @@ joined as (
         first_booked.first_booked_at,
         outcomes.outcome
     from current_appointments
-    -- Inner join: bookings at unknown clinics have no timezone, so are excluded.
+    -- Inner join: bookings at unknown clinics, or clinics without a valid
+    -- timezone, can't be given a local date, so are excluded.
     inner join clinics
         on current_appointments.clinic_id = clinics.clinic_id
+        and clinics.timezone is not null
     left join first_booked
         on current_appointments.booking_id = first_booked.booking_id
     left join outcomes

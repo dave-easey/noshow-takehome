@@ -23,6 +23,8 @@ has the brief and the column definitions; NOTES.md records the decisions.
   (`dbt build --select <model>`), then write the SQL. One behaviour per test.
 - Unusual data is handled in SQL *and* surfaced by a `severity: warn` data test,
   so it shows in the build log without failing the build.
+  Error-severity tests only where the SQL guarantees the rule (e.g. keys after
+  deduplication): one bad row in an unseen dataset must never stop the output.
 - Sources are read as text; staging does the casting.
 - Commit in small chunks: one model with its tests per commit.
 

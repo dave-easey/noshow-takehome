@@ -127,6 +127,10 @@ unit_tests:
         - {booking_id: b1, lead_time_days: 0}
 
   - name: test_leaves_lead_time_blank_without_a_first_booked_time
+    description: >
+      Upstream always provides a first-booked time, so this can't happen today.
+      It guards against clipping with greatest(), which ignores nulls in DuckDB
+      and would turn a missing lead time into 0.
     model: int_bookings
     given:
       - input: ref('int_bookings_current_appointment')
@@ -162,3 +166,19 @@ unit_tests:
       rows:
         - {booking_id: b1, outcome: no_show}
         - {booking_id: b2, outcome: null}
+
+  - name: test_excludes_bookings_at_clinics_without_a_valid_timezone
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 01:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: null}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows: []

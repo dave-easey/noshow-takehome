@@ -3,16 +3,24 @@ version: 2
 models:
   - name: stg_booking_events
     description: >
-      One row per event received from the booking feed, with columns cast to
-      their proper types. Duplicates are kept here and removed downstream.
+      One row per usable event from the booking feed, with columns cast to
+      their proper types. Events without a booking_id or a parseable
+      occurred_at can't be placed in any booking's history, so they are
+      dropped here (and counted by the unusable_events warning test).
+      Duplicates are kept here and removed downstream.
     columns:
       - name: event_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
       - name: booking_id
         data_tests: [not_null]
       - name: clinic_id
         data_tests:
-          - not_null
+          - not_null:
+              config:
+                severity: warn
           # Bookings at unknown clinics are excluded in int_bookings (no timezone).
           - relationships:
               arguments:
@@ -25,7 +33,9 @@ models:
       - name: event_type
         description: Lower-cased and trimmed.
         data_tests:
-          - not_null
+          - not_null:
+              config:
+                severity: warn
           - accepted_values:
               arguments:
                 values: [booked, rescheduled, cancelled, arrived, no_show]
@@ -35,6 +45,7 @@ models:
         data_tests: [not_null]
       - name: ingested_at
       - name: appointment_start
+        description: Null if missing or unparseable.
 
 # Source fixtures use `format: sql` because the source is an external
 # read_csv with no relation for dbt to introspect columns from.
@@ -117,3 +128,58 @@ unit_tests:
     expect:
       rows:
         - {event_id: e1, patient_id: null, appointment_start: null}
+
+  - name: test_drops_events_without_a_booking_id
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              ' ' as booking_id,
+              'C001' as clinic_id,
+              null as patient_id,
+              'arrived' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              null as appointment_start
+    expect:
+      rows: []
+
+  - name: test_drops_events_without_a_parseable_occurred_at
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              'b1' as booking_id,
+              'C001' as clinic_id,
+              null as patient_id,
+              'arrived' as event_type,
+              'not-a-date' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              null as appointment_start
+    expect:
+      rows: []
+
+  - name: test_unparseable_appointment_start_becomes_null
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              'b1' as booking_id,
+              'C001' as clinic_id,
+              'p1' as patient_id,
+              'booked' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              'soon' as appointment_start
+    expect:
+      rows:
+        - {event_id: e1, appointment_start: null}

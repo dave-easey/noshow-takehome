@@ -18,17 +18,26 @@ trimmed as (
     from source
 ),
 
-final as (
+-- try_cast: an unparseable timestamp becomes null instead of failing the build.
+typed as (
     select
         event_id,
         booking_id,
         clinic_id,
         patient_id,
         lower(event_type) as event_type,
-        cast(occurred_at as timestamptz) as occurred_at,
-        cast(ingested_at as timestamptz) as ingested_at,
-        cast(appointment_start as timestamptz) as appointment_start
+        try_cast(occurred_at as timestamptz) as occurred_at,
+        try_cast(ingested_at as timestamptz) as ingested_at,
+        try_cast(appointment_start as timestamptz) as appointment_start
     from trimmed
+),
+
+final as (
+    select * from typed
+    -- Without these an event can't be placed in any booking's history.
+    where
+        booking_id is not null
+        and occurred_at is not null
 )
 
 select * from final

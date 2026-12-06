@@ -13,20 +13,35 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from statistics import mean
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTCOMES = {"cancelled", "arrived", "no_show"}
 
 
 def parse_time(text):
-    text = (text or "").strip()
-    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+    """Parse an ISO 8601 timestamp; None if blank or unparseable."""
+    try:
+        return datetime.fromisoformat((text or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def load_timezones(path):
+    """clinic_id -> timezone, skipping invalid timezones and keeping one row per clinic."""
+    valid = available_timezones()
+    timezones = {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            clinic_id, timezone = row["clinic_id"].strip(), row["timezone"].strip()
+            if timezone in valid:
+                timezones.setdefault(clinic_id, timezone)
+    return timezones
 
 
 def load_events(path):
     """Read events, normalise them, and drop resends (keep earliest ingested)."""
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
 
     events = {}
@@ -40,6 +55,8 @@ def load_events(path):
             "ingested_at": parse_time(row["ingested_at"]),
             "appointment_start": parse_time(row["appointment_start"]),
         }
+        if not event["booking_id"] or event["occurred_at"] is None:
+            continue  # can't be placed in any booking's history
         key = (event["booking_id"], event["event_type"],
                event["occurred_at"], event["appointment_start"])
         kept = events.get(key)
@@ -116,8 +133,7 @@ def main():
     data_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "data"
     output = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "output" / "clinic_daily_metrics.csv"
 
-    with open(data_dir / "clinics.csv", newline="") as f:
-        timezones = {r["clinic_id"].strip(): r["timezone"].strip() for r in csv.DictReader(f)}
+    timezones = load_timezones(data_dir / "clinics.csv")
     expected = daily_metrics(build_bookings(load_events(data_dir / "booking_events.csv"), timezones))
 
     with open(output, newline="") as f:

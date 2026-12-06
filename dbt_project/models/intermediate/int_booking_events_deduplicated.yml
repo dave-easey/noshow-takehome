@@ -10,7 +10,11 @@ models:
       so it can't leak downstream.
     columns:
       - name: event_id
-        data_tests: [unique, not_null]
+        description: Expected unique; a reused id with different content is kept and warned about.
+        data_tests:
+          - unique:
+              config:
+                severity: warn
       - name: booking_id
         data_tests: [not_null]
 
