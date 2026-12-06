@@ -1,0 +1,111 @@
+version: 2
+
+models:
+  - name: stg_booking_events
+    description: >
+      One row per event received from the booking feed, with columns cast to
+      their proper types. Duplicates are kept here and removed downstream.
+    columns:
+      - name: event_id
+        data_tests: [not_null]
+      - name: booking_id
+        data_tests: [not_null]
+      - name: clinic_id
+        data_tests: [not_null]
+      - name: patient_id
+        description: Pseudonymous. Only set on booked events. Not carried past staging.
+      - name: event_type
+        description: Lower-cased and trimmed.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [booked, rescheduled, cancelled, arrived, no_show]
+              config:
+                severity: warn
+      - name: occurred_at
+        data_tests: [not_null]
+      - name: ingested_at
+      - name: appointment_start
+
+# Source fixtures use `format: sql` because the source is an external
+# read_csv with no relation for dbt to introspect columns from.
+unit_tests:
+  - name: test_casts_timestamps_from_iso_8601_text
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              'b1' as booking_id,
+              'C001' as clinic_id,
+              'p1' as patient_id,
+              'booked' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              '2026-03-05T00:30:00Z' as appointment_start
+    expect:
+      rows:
+        - event_id: e1
+          occurred_at: "2026-03-01 23:15:00+00"
+          ingested_at: "2026-03-01 23:16:00+00"
+          appointment_start: "2026-03-05 00:30:00+00"
+
+  - name: test_normalises_event_type_casing_and_whitespace
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              'b1' as booking_id,
+              'C001' as clinic_id,
+              null as patient_id,
+              ' No_Show ' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              null as appointment_start
+    expect:
+      rows:
+        - {event_id: e1, event_type: no_show}
+
+  - name: test_trims_identifiers
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              ' e1 ' as event_id,
+              ' b1 ' as booking_id,
+              ' C001 ' as clinic_id,
+              null as patient_id,
+              'arrived' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              null as appointment_start
+    expect:
+      rows:
+        - {event_id: e1, booking_id: b1, clinic_id: C001}
+
+  - name: test_treats_blank_text_as_null
+    model: stg_booking_events
+    given:
+      - input: source('raw', 'booking_events')
+        format: sql
+        rows: |
+          select
+              'e1' as event_id,
+              'b1' as booking_id,
+              'C001' as clinic_id,
+              '' as patient_id,
+              'arrived' as event_type,
+              '2026-03-01T23:15:00Z' as occurred_at,
+              '2026-03-01T23:16:00Z' as ingested_at,
+              ' ' as appointment_start
+    expect:
+      rows:
+        - {event_id: e1, patient_id: null, appointment_start: null}

@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: stg_clinics
+    description: One row per clinic.
+    columns:
+      - name: clinic_id
+        data_tests: [unique, not_null]
+      - name: clinic_name
+      - name: city
+      - name: state
+      - name: timezone
+        description: IANA timezone name, e.g. Australia/Perth.
+        data_tests: [not_null]
+
+# Source fixtures use `format: sql`: see stg_booking_events.yml.
+unit_tests:
+  - name: test_trims_clinic_id_and_timezone
+    model: stg_clinics
+    given:
+      - input: source('raw', 'clinics')
+        format: sql
+        rows: |
+          select
+              ' C001 ' as clinic_id,
+              'Quokka Bay Medical' as clinic_name,
+              'Perth' as city,
+              'WA' as state,
+              ' Australia/Perth ' as timezone
+    expect:
+      rows:
+        - {clinic_id: C001, timezone: Australia/Perth}
