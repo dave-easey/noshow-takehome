@@ -4,11 +4,17 @@ models:
   - name: int_bookings_first_booked
     description: >
       When each booking was first made: the earliest booked event's occurred_at.
-      Bookings with no booked event have no row here.
+      If a booking has no booked event (the feed lost it), the earliest event of
+      any type is used instead. The booking must have existed by then, so this
+      gives a lower bound on lead time rather than a blank. is_estimated flags
+      these rows.
     columns:
       - name: booking_id
         data_tests: [unique, not_null]
       - name: first_booked_at
+        data_tests: [not_null]
+      - name: is_estimated
+        description: True when there was no booked event and first_booked_at is a fallback.
         data_tests: [not_null]
 
 unit_tests:
@@ -34,11 +40,23 @@ unit_tests:
       rows:
         - {booking_id: b1, first_booked_at: "2026-03-01 10:00:00+00"}
 
-  - name: test_omits_bookings_with_no_booked_event
+  - name: test_falls_back_to_earliest_event_without_a_booked_event
     model: int_bookings_first_booked
     given:
       - input: ref('int_booking_events_deduplicated')
         rows:
+          - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00"}
           - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-01 10:00:00+00"}
     expect:
-      rows: []
+      rows:
+        - {booking_id: b1, first_booked_at: "2026-03-01 10:00:00+00", is_estimated: true}
+
+  - name: test_marks_booked_event_time_as_not_estimated
+    model: int_bookings_first_booked
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, is_estimated: false}

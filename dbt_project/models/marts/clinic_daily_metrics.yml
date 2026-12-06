@@ -29,7 +29,9 @@ models:
       - name: avg_lead_time_days
         description: >
           Mean lead time (2 dp) over every booking on the date, including
-          cancelled ones and ones with no outcome.
+          cancelled ones and ones with no outcome. Never blank: every booking
+          has at least an estimated first-booked time.
+        data_tests: [not_null]
 
 unit_tests:
   - name: test_counts_bookings_by_outcome

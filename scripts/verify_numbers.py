@@ -67,11 +67,11 @@ def build_bookings(events, timezones):
         if current["clinic_id"] not in timezones:
             continue
 
+        # Without a booked event, the booking existed by its earliest event.
         booked_times = [e["occurred_at"] for e in booking_events if e["event_type"] == "booked"]
-        lead_time = None
-        if booked_times:
-            seconds = (current["appointment_start"] - min(booked_times)).total_seconds()
-            lead_time = max(seconds / 86400, 0)
+        first_booked_at = min(booked_times or [e["occurred_at"] for e in booking_events])
+        seconds = (current["appointment_start"] - first_booked_at).total_seconds()
+        lead_time = max(seconds / 86400, 0)
 
         outcome_events = [e for e in booking_events if e["event_type"] in OUTCOMES]
         local_start = current["appointment_start"].astimezone(ZoneInfo(timezones[current["clinic_id"]]))
@@ -94,14 +94,14 @@ def daily_metrics(bookings):
     for key, group in groups.items():
         outcomes = [b["outcome"] for b in group]
         attended, no_shows = outcomes.count("arrived"), outcomes.count("no_show")
-        lead_times = [b["lead_time"] for b in group if b["lead_time"] is not None]
+        lead_times = [b["lead_time"] for b in group]
         metrics[key] = {
             "total_bookings": len(group),
             "cancelled": outcomes.count("cancelled"),
             "attended": attended,
             "no_shows": no_shows,
             "no_show_rate": no_shows / (attended + no_shows) if attended + no_shows else None,
-            "avg_lead_time_days": mean(lead_times) if lead_times else None,
+            "avg_lead_time_days": mean(lead_times),
         }
     return metrics
 

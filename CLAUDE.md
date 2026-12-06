@@ -46,5 +46,6 @@ cd dbt_project && dbt build --select <model> --profiles-dir .
 - Outcome = latest terminal event; bookings with no outcome still count in
   `total_bookings`.
 - Lead time = first `booked` → final appointment, in fractional days, clipped at 0,
-  averaged over all bookings including cancelled ones.
+  averaged over all bookings including cancelled ones. With no `booked` event,
+  measure from the earliest event (a lower bound) so the average is never blank.
 - Bookings at clinics missing from `clinics.csv` are excluded (no timezone).

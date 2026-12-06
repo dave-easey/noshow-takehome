@@ -24,8 +24,9 @@ models:
       - name: lead_time_days
         description: >
           Days (fractional) from when the booking was first made to its final
-          appointment. Negative values are clipped to 0. Blank when the booking
-          has no booked event.
+          appointment. Negative values are clipped to 0. Uses an estimated
+          first-booked time when the booked event is missing (see
+          int_bookings_first_booked).
       - name: outcome
         description: cancelled, arrived or no_show. Blank when no outcome has arrived.
 
@@ -125,7 +126,7 @@ unit_tests:
       rows:
         - {booking_id: b1, lead_time_days: 0}
 
-  - name: test_leaves_lead_time_blank_without_a_booked_event
+  - name: test_leaves_lead_time_blank_without_a_first_booked_time
     model: int_bookings
     given:
       - input: ref('int_bookings_current_appointment')

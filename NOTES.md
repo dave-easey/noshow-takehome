@@ -68,8 +68,13 @@ each has a unit test and a warning test):
   types (e.g. an all-empty column, or IDs that look numeric losing leading zeros).
 - **Conflicting outcomes**: the latest by `occurred_at` wins.
 - **No `booked` event**: the booking still counts if a reschedule gives it an
-  appointment time, but its lead time is blank. With no appointment time at all,
-  it's dropped.
+  appointment time. Its lead time is measured from its **earliest event of any
+  type**: the booking must have existed by then, so this is a lower bound. A
+  blank lead time would have left `avg_lead_time_days` blank on any date where
+  every booking had lost its `booked` event, which breaks the output contract
+  (`check_output.py` requires a number). Defaulting to 0 would be made up.
+  These rows are flagged `is_estimated` and counted by a warning test. With no
+  appointment time at all, the booking is dropped.
 - **Events after the outcome** and **bookings naming several clinics** are flagged.
   The clinic on the latest appointment change is used.
 - **Unknown event types** are flagged and ignored.
@@ -104,7 +109,7 @@ _TODO (Dave): rewrite in your own words. Draft of what actually happened:_
 
 ## How I checked the numbers
 
-- **Unit tests** (dbt `unit_tests`) for every behaviour in every model: 33 tests,
+- **Unit tests** (dbt `unit_tests`) for every behaviour in every model: 34 tests,
   each written before its SQL.
 - **Data tests**: uniqueness and not-null on every model's key, accepted values
   on outcome, and the grain test that came with the project.
@@ -131,9 +136,9 @@ _TODO (Dave): rewrite in your own words. Draft of what actually happened:_
 - **Separate "pending" from "missing" outcomes.** In live data, future
   appointments legitimately have no outcome. A `no_outcome` column (or pending
   vs overdue) would make `total_bookings` add up and highlight feed gaps.
-- **Agree what happens when lead time is unknowable.** If every booking on a date
-  lacks a `booked` event, `avg_lead_time_days` is blank, which `check_output.py`
-  would flag. Blank is correct, but the output contract should say so.
+- **Expose estimated lead times.** Lead times measured from a fallback event are
+  flagged in `int_bookings_first_booked`, but not surfaced in the output. A count
+  per row would show where `avg_lead_time_days` is understated.
 - **Make it incremental, with a lookback window.** Late reschedules move bookings
   between dates, so an incremental build would need to reprocess roughly a
   week of appointment dates (sized from the ingestion-lag distribution).
