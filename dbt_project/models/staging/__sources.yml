@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      The CSV files in data/. See README.md for the data dictionary.
+      Every column is read as text (all_varchar) and cast in staging, so a
+      different file can't change the types through auto-detection (e.g. an
+      all-empty column, or IDs that look numeric losing leading zeros).
+    meta:
+      external_location: "read_csv('../data/{name}.csv', header = true, all_varchar = true)"
+    tables:
+      - name: clinics
+      - name: booking_events
