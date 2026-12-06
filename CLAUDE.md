@@ -47,6 +47,8 @@ cd dbt_project && dbt build --select <model> --profiles-dir .
   clinic's IANA timezone.
 - Outcome = latest terminal event; bookings with no outcome still count in
   `total_bookings`.
+- "Now" is the extract time (latest `ingested_at`), never the machine's clock.
+  `outcomes_overdue` warns on bookings with no outcome more than 24h before it.
 - Lead time = first `booked` → final appointment, in fractional days, clipped at 0,
   averaged over all bookings including cancelled ones. With no `booked` event,
   measure from the earliest event (a lower bound) so the average is never blank.

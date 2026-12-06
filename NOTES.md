@@ -49,11 +49,44 @@ What the profiling found in the sample (16,273 bookings, 37,098 events), and wha
   there's no timezone and no reliable local date. These are **excluded** and
   reported by a warning-level `relationships` test. If the clinic is real, the
   fix is to add it to `clinics.csv`, not to guess its timezone.
-- **Bookings with no outcome (198).** They have no cancelled, arrived or no-show
-  event, even though every appointment is in the past. They **count in
-  `total_bookings`** (they were booked for that date) but in none of the outcome
-  columns, so outcomes can add up to less than the total. They don't affect
-  `no_show_rate`, which only uses attended and no-shows.
+- **Bookings with no outcome (198, about 1.2%).** These have no cancelled,
+  arrived or no-show event. They're spread across all 12 clinics and across
+  2 March to 24 April.
+  - **How they're handled:** they **count in `total_bookings`**, because they
+    were booked for that date. They count in none of `cancelled`, `attended` or
+    `no_shows`, so on those dates the outcomes add up to less than the total.
+    `check_output.py` allows that, since it only checks `<=`.
+  - **No effect on `no_show_rate`.** It only uses attended and no-shows, so an
+    unknown outcome isn't treated as either.
+  - **Included in `avg_lead_time_days`.** Lead time describes the booking, not
+    its outcome.
+  - **Why I think the feed lost them, rather than them still being due:** every
+    one of these appointments is at least 3 days before the extract time (the
+    latest `ingested_at`, 2026-04-27 10:47 UTC). In the sample, arrivals and
+    no-shows are recorded within 3 hours of the appointment.
+  - **Alternatives considered:**
+    - Treating them as no-shows would inflate the rate with a guess.
+    - Dropping them would under-count what clinics actually had booked.
+  - **Overdue outcomes warning:** the `outcomes_overdue` test flags any booking
+    with no outcome whose appointment is more than 24 hours before the extract
+    time. It flags all 198 here. The grace period can be changed with
+    `--vars '{outcome_grace_hours: N}'`.
+- **Future-dated data.** There's none in the sample. The latest appointment
+  (2026-04-26 13:45 UTC) is before the extract time, and no event is dated after
+  its own ingestion. A different dataset might have appointments that haven't
+  happened yet. They would:
+  - appear on their dates with `total_bookings` set and outcome counts of 0, which
+    is right for a clinic's calendar ("how many are booked");
+  - have a blank or partial `no_show_rate`, based only on bookings that have
+    an outcome, so the rate isn't dragged down;
+  - not trip `outcomes_overdue`, because only appointments more than 24 hours
+    before the extract time count. I checked this with an appointment after the
+    extract time, one 2 hours before it and one 3 days before it: only the
+    last was flagged.
+
+  "Now" is always the extract time, never the machine's clock. That keeps the
+  output and the warnings the same whenever the build runs. It matters here,
+  because the real date is months after this data was extracted.
 - **Lead time.** Measured from the *first* `booked` event to the *final*
   appointment time, in fractional days, and **averaged over every booking on the
   date, including cancelled ones and ones with no outcome**. The definition says
@@ -171,9 +204,10 @@ _TODO (Dave): rewrite in your own words. Draft of what actually happened:_
 
 ## What I'd do with another hour
 
-- **Separate "pending" from "missing" outcomes.** In live data, future
-  appointments legitimately have no outcome. A `no_outcome` column (or pending
-  vs overdue) would make `total_bookings` add up and highlight feed gaps.
+- **Show pending and overdue bookings in the output.** The overdue split is
+  only a warning for now, because the output contract fixes the columns. With
+  that contract relaxed, `pending` and `outcome_missing` columns would make
+  `total_bookings` add up and show clinics where the feed has gaps.
 - **Expose estimated lead times.** Lead times measured from a fallback event are
   flagged in `int_bookings_first_booked`, but not surfaced in the output. A count
   per row would show where `avg_lead_time_days` is understated.
