@@ -2,15 +2,141 @@
 
 ## How I approached it
 
+1. **Profiled the raw data first**, using ad-hoc DuckDB queries, before writing any
+   models. I looked for nulls, duplicates, orphaned keys, lifecycle violations,
+   ordering problems and timezone edge cases. The findings drove every decision below.
+2. **Agreed the decisions up front**, then built test-first. For each dbt model I
+   wrote `unit_tests` for one behaviour at a time, watched them fail, then wrote
+   the SQL. Each model, with its tests, is one commit.
+3. **Kept one idea per model**, following dbt's structure guide:
+
+   | Model | Does one thing |
+   | --- | --- |
+   | `stg_clinics`, `stg_booking_events` | Trim, blank → null, lower-case `event_type`, cast types |
+   | `int_booking_events_deduplicated` | Removes resent events; drops `patient_id` |
+   | `int_bookings_first_booked` | When each booking was first made |
+   | `int_bookings_current_appointment` | Each booking's final appointment time and clinic |
+   | `int_bookings_outcome` | How each booking ended |
+   | `int_bookings` | One row per booking: local date, lead time, outcome |
+   | `clinic_daily_metrics` | Aggregates to clinic × local date |
+
+4. **Handled unusual data in SQL and reported it in tests.** Every oddity is
+   handled in a model and also counted by a `severity: warn` data test, so a
+   different dataset shows its quirks in the `dbt build` log without the build
+   failing (`dbt_project/tests/data_quality/`).
 
 ## Judgement calls and assumptions
 
+What the profiling found in the sample (16,273 bookings, 37,098 events), and what I did about it:
+
+- **Resent events (166).** Some events appear twice, identical except for
+  `event_id` and a later `ingested_at`. That explains every booking with two
+  `booked` events (84) and two outcome events (73). I treat events matching on
+  booking, type, `occurred_at` and `appointment_start` as one event and keep the
+  earliest-ingested copy.
+- **Late-arriving reschedules.** 266 reschedules were ingested more than a day
+  after they happened. I order events by `occurred_at`, not `ingested_at`. For 484
+  bookings the two orderings give a different final appointment, and every
+  arrival and no-show lines up (within 3 hours) with the `occurred_at` answer.
+  Ties go to the later-ingested event.
+- **Local dates.** `appointment_date` is the final appointment converted to the
+  clinic's IANA timezone, which handles daylight saving (Melbourne and Adelaide
+  left DST on 5 April 2026). 2,539 bookings (16%) fall on a different date than
+  a naive UTC date would give.
+- **Unknown clinic (`C999`, 48 bookings, 105 events).** Not in `clinics.csv`, so
+  there's no timezone and no reliable local date. These are **excluded** and
+  reported by a warning-level `relationships` test. If the clinic is real, the
+  fix is to add it to `clinics.csv`, not to guess its timezone.
+- **Bookings with no outcome (198).** They have no cancelled, arrived or no-show
+  event, even though every appointment is in the past. They **count in
+  `total_bookings`** (they were booked for that date) but in none of the outcome
+  columns, so outcomes can add up to less than the total. They don't affect
+  `no_show_rate`, which only uses attended and no-shows.
+- **Lead time.** Measured from the *first* `booked` event to the *final*
+  appointment time, in fractional days, and **averaged over every booking on the
+  date, including cancelled ones and ones with no outcome**. The definition says
+  "each booking", and lead time describes the booking, not its outcome. Negative
+  lead times (appointment before booking) are **clipped to 0** and counted by a
+  warning test. There are none in the sample.
+- **Rounding.** `no_show_rate` to 4 dp, `avg_lead_time_days` to 2 dp. The rate
+  is blank when attended + no-shows is 0.
+
+Defensive choices for a different dataset (none of these happen in the sample;
+each has a unit test and a warning test):
+
+- Sources are read as **text and cast in staging**, so auto-detection can't change
+  types (e.g. an all-empty column, or IDs that look numeric losing leading zeros).
+- **Conflicting outcomes**: the latest by `occurred_at` wins.
+- **No `booked` event**: the booking still counts if a reschedule gives it an
+  appointment time, but its lead time is blank. With no appointment time at all,
+  it's dropped.
+- **Events after the outcome** and **bookings naming several clinics** are flagged.
+  The clinic on the latest appointment change is used.
+- **Unknown event types** are flagged and ignored.
+- **Whitespace and casing** in IDs and event types are normalised.
+
+Not changed: 93 reschedules don't change the appointment time. They're harmless,
+because the final appointment is the same either way.
 
 ## Where the AI got it wrong, and how I caught it
 
+_TODO (Dave): rewrite in your own words. Draft of what actually happened:_
+
+- **Committed a broken build.** The first source config failed (dbt-duckdb passes
+  `external_location` through Python `str.format`, so the struct braces broke it).
+  The agent's command piped the build into `tail` and then `&& git commit`, so the
+  pipe hid the failure and it committed anyway. Spotted in the output and amended
+  before pushing. After that, commits only ran on a separate step after a green build.
+- **Wrong fix for unit-testing an external source.** dbt can't look up columns
+  for a `read_csv` source. The agent first declared the source columns in YAML,
+  which didn't help. It switched to `format: sql` fixtures for the staging tests.
+- **A silent no-op edit.** One Python edit ran under a pyenv shim for a Python
+  version that isn't installed, so it did nothing. Caught because the file
+  printed straight afterwards was unchanged.
+- **`greatest()` and nulls.** The first `int_bookings` clipped lead time with
+  `greatest(x, 0)`. DuckDB's `greatest` ignores nulls, so bookings with no
+  `booked` event got 0 instead of blank. The unit test written first caught it.
+- **A verification query in the wrong timezone.** A sanity query reported only
+  24 bookings changing date between UTC and local time. That contradicted the
+  ~3,300 seen in profiling. The ad-hoc DuckDB session had picked up the laptop's
+  Melbourne timezone. In UTC the figure was 2,539. The model wasn't affected,
+  because `AT TIME ZONE` with a named zone doesn't depend on the session.
 
 ## How I checked the numbers
 
+- **Unit tests** (dbt `unit_tests`) for every behaviour in every model: 33 tests,
+  each written before its SQL.
+- **Data tests**: uniqueness and not-null on every model's key, accepted values
+  on outcome, and the grain test that came with the project.
+- **Reconciliation at each step** against the profiling: 166 rows removed by
+  deduplication, 198 bookings with no outcome, outcome counts equal to raw counts
+  minus duplicates, 16,273 − 48 (C999) = 16,225 bookings in the output.
+- **An independent re-implementation.** `scripts/verify_numbers.py` recomputes
+  the output from the raw CSVs in plain Python (`csv` + `zoneinfo`, no SQL) and
+  compares every cell: **0 differences across 536 rows**. To show it would catch
+  real mistakes, I ran copies with deliberate bugs. Using UTC dates gave 1,634
+  differences, and ordering by `ingested_at` gave 1,477.
+- **A broken-data run from a clean clone.** I appended one booking per edge case
+  to the sample (conflicting outcomes, event after cancellation, no `booked`
+  event, negative lead time, two clinics, messy whitespace and casing, an unknown
+  event type, a date with only cancellations). Then I ran `python run.py` in a
+  fresh clone: all 8 warning tests fired, `check_output.py` passed, and the
+  independent check found 0 differences.
+- **Network sense-check**: 16,225 bookings, 2,104 cancelled, 12,964 attended, 959
+  no-shows. That's a 6.9% network no-show rate, which is plausible for GP
+  appointments.
 
 ## What I'd do with another hour
 
+- **Separate "pending" from "missing" outcomes.** In live data, future
+  appointments legitimately have no outcome. A `no_outcome` column (or pending
+  vs overdue) would make `total_bookings` add up and highlight feed gaps.
+- **Agree what happens when lead time is unknowable.** If every booking on a date
+  lacks a `booked` event, `avg_lead_time_days` is blank, which `check_output.py`
+  would flag. Blank is correct, but the output contract should say so.
+- **Make it incremental, with a lookback window.** Late reschedules move bookings
+  between dates, so an incremental build would need to reprocess roughly a
+  week of appointment dates (sized from the ingestion-lag distribution).
+- **Follow up on `C999`** with whoever owns `clinics.csv`. 48 bookings are
+  currently dropped.
+- **Run CI on every push**: `dbt build`, `check_output.py` and `verify_numbers.py`.
