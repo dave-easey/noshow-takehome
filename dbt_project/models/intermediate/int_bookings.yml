@@ -1,0 +1,163 @@
+version: 2
+
+models:
+  - name: int_bookings
+    description: >
+      One row per booking at a known clinic, with its local appointment date,
+      lead time and outcome. Bookings at clinics missing from clinics.csv are
+      excluded: without a timezone there's no way to know their local date.
+    columns:
+      - name: booking_id
+        data_tests: [unique, not_null]
+      - name: clinic_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_clinics')
+                field: clinic_id
+      - name: appointment_start
+        data_tests: [not_null]
+      - name: appointment_date
+        description: The appointment's date on the clinic's calendar (its own timezone).
+        data_tests: [not_null]
+      - name: lead_time_days
+        description: >
+          Days (fractional) from when the booking was first made to its final
+          appointment. Negative values are clipped to 0. Blank when the booking
+          has no booked event.
+      - name: outcome
+        description: cancelled, arrived or no_show. Blank when no outcome has arrived.
+
+unit_tests:
+  - name: test_converts_appointment_to_clinic_local_date
+    description: 20:00 UTC on 1 March is 04:00 on 2 March in Perth (UTC+8).
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C010, appointment_start: "2026-03-01 20:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C010, timezone: Australia/Perth}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1, appointment_date: "2026-03-02"}
+
+  - name: test_uses_daylight_saving_offset_until_it_ends
+    description: >
+      Melbourne daylight saving ended at 03:00 local on 5 April 2026. 13:30 UTC
+      on 4 April is 00:30 on 5 April (UTC+11), but 13:30 UTC on 5 April is
+      23:30 on 5 April (UTC+10).
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-04-04 13:30:00+00"}
+          - {booking_id: b2, clinic_id: C001, appointment_start: "2026-04-05 13:30:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1, appointment_date: "2026-04-05"}
+        - {booking_id: b2, appointment_date: "2026-04-05"}
+
+  - name: test_excludes_bookings_at_unknown_clinics
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 01:00:00+00"}
+          - {booking_id: b2, clinic_id: C999, appointment_start: "2026-03-05 01:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1}
+
+  - name: test_calculates_lead_time_in_fractional_days
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 12:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows:
+          - {booking_id: b1, first_booked_at: "2026-03-04 00:00:00+00"}
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1, lead_time_days: 1.5}
+
+  - name: test_clips_negative_lead_time_to_zero
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 00:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows:
+          - {booking_id: b1, first_booked_at: "2026-03-06 00:00:00+00"}
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1, lead_time_days: 0}
+
+  - name: test_leaves_lead_time_blank_without_a_booked_event
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 00:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows: []
+    expect:
+      rows:
+        - {booking_id: b1, lead_time_days: null}
+
+  - name: test_attaches_outcome_and_keeps_bookings_without_one
+    model: int_bookings
+    given:
+      - input: ref('int_bookings_current_appointment')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_start: "2026-03-05 00:00:00+00"}
+          - {booking_id: b2, clinic_id: C001, appointment_start: "2026-03-05 00:00:00+00"}
+      - input: ref('stg_clinics')
+        rows:
+          - {clinic_id: C001, timezone: Australia/Melbourne}
+      - input: ref('int_bookings_first_booked')
+        rows: []
+      - input: ref('int_bookings_outcome')
+        rows:
+          - {booking_id: b1, outcome: no_show}
+    expect:
+      rows:
+        - {booking_id: b1, outcome: no_show}
+        - {booking_id: b2, outcome: null}
