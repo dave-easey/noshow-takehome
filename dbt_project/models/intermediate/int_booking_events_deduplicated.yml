@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: int_booking_events_deduplicated
+    description: >
+      Booking events with resends removed. The feed sometimes delivers the same
+      event twice with a new event_id and a later ingested_at. Events that match
+      on booking, type, occurred_at and appointment_start are treated as one
+      event, and the earliest-ingested copy is kept. patient_id is dropped here
+      so it can't leak downstream.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: booking_id
+        data_tests: [not_null]
+
+unit_tests:
+  - name: test_keeps_earliest_ingested_copy_of_a_resent_event
+    model: int_booking_events_deduplicated
+    given:
+      - input: ref('stg_booking_events')
+        rows:
+          - {event_id: e1, booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00", ingested_at: "2026-03-01 10:05:00+00"}
+          - {event_id: e2, booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00", ingested_at: "2026-03-01 10:01:00+00"}
+    expect:
+      rows:
+        - {event_id: e2}
+
+  - name: test_keeps_reschedules_at_the_same_moment_to_different_times
+    model: int_booking_events_deduplicated
+    given:
+      - input: ref('stg_booking_events')
+        rows:
+          - {event_id: e1, booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-05 01:00:00+00"}
+          - {event_id: e2, booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-01 10:00:00+00", appointment_start: "2026-03-06 01:00:00+00"}
+    expect:
+      rows:
+        - {event_id: e1}
+        - {event_id: e2}
+
+  - name: test_keeps_same_event_type_on_different_bookings
+    model: int_booking_events_deduplicated
+    given:
+      - input: ref('stg_booking_events')
+        rows:
+          - {event_id: e1, booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00"}
+          - {event_id: e2, booking_id: b2, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00"}
+    expect:
+      rows:
+        - {event_id: e1}
+        - {event_id: e2}
+
+  - name: test_breaks_ingested_at_ties_by_event_id
+    model: int_booking_events_deduplicated
+    given:
+      - input: ref('stg_booking_events')
+        rows:
+          - {event_id: e2, booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00", ingested_at: "2026-03-01 10:01:00+00"}
+          - {event_id: e1, booking_id: b1, event_type: arrived, occurred_at: "2026-03-01 10:00:00+00", ingested_at: "2026-03-01 10:01:00+00"}
+    expect:
+      rows:
+        - {event_id: e1}
