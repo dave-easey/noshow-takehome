@@ -1,0 +1,52 @@
+version: 2
+
+models:
+  - name: int_bookings_outcome
+    description: >
+      How each booking ended: cancelled, arrived or no_show. A booking should
+      have exactly one of these. If a feed ever sends conflicting ones, the
+      latest by occurred_at wins (ties go to the later-ingested event).
+      Bookings that haven't ended (or whose outcome never arrived) have no row.
+    columns:
+      - name: booking_id
+        data_tests: [unique, not_null]
+      - name: outcome
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [cancelled, arrived, no_show]
+
+unit_tests:
+  - name: test_takes_the_outcome_event
+    model: int_bookings_outcome
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00"}
+          - {booking_id: b1, event_type: no_show, occurred_at: "2026-03-05 02:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, outcome: no_show}
+
+  - name: test_takes_latest_of_conflicting_outcomes
+    model: int_bookings_outcome
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: no_show, occurred_at: "2026-03-05 02:00:00+00"}
+          - {booking_id: b1, event_type: arrived, occurred_at: "2026-03-05 02:10:00+00"}
+          - {booking_id: b1, event_type: cancelled, occurred_at: "2026-03-01 10:00:00+00"}
+    expect:
+      rows:
+        - {booking_id: b1, outcome: arrived}
+
+  - name: test_omits_bookings_with_no_outcome
+    model: int_bookings_outcome
+    given:
+      - input: ref('int_booking_events_deduplicated')
+        rows:
+          - {booking_id: b1, event_type: booked, occurred_at: "2026-03-01 10:00:00+00"}
+          - {booking_id: b1, event_type: rescheduled, occurred_at: "2026-03-02 10:00:00+00"}
+    expect:
+      rows: []
