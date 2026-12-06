@@ -2,16 +2,97 @@ version: 2
 
 models:
   - name: clinic_daily_metrics
-    description: One row per clinic per appointment date. Definitions are in README.md.
+    description: >
+      One row per clinic per local appointment date (only dates with at least
+      one booking). Feeds the clinic daily view and network no-show tracking.
+      Definitions are in README.md; decisions are in NOTES.md.
     columns:
       - name: clinic_id
         data_tests: [not_null]
       - name: appointment_date
+        description: The date on the clinic's own calendar.
         data_tests: [not_null]
       - name: total_bookings
+        description: >
+          Bookings whose final appointment is on this date, counted once each.
+          Includes bookings with no outcome yet, so it can exceed
+          cancelled + attended + no_shows.
         data_tests: [not_null]
       - name: cancelled
+        data_tests: [not_null]
       - name: attended
+        data_tests: [not_null]
       - name: no_shows
+        data_tests: [not_null]
       - name: no_show_rate
+        description: no_shows / (attended + no_shows), 4 dp. Blank when both are 0.
       - name: avg_lead_time_days
+        description: >
+          Mean lead time (2 dp) over every booking on the date, including
+          cancelled ones and ones with no outcome.
+
+unit_tests:
+  - name: test_counts_bookings_by_outcome
+    model: clinic_daily_metrics
+    given:
+      - input: ref('int_bookings')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_date: "2026-03-05", outcome: arrived}
+          - {booking_id: b2, clinic_id: C001, appointment_date: "2026-03-05", outcome: arrived}
+          - {booking_id: b3, clinic_id: C001, appointment_date: "2026-03-05", outcome: no_show}
+          - {booking_id: b4, clinic_id: C001, appointment_date: "2026-03-05", outcome: cancelled}
+          - {booking_id: b5, clinic_id: C001, appointment_date: "2026-03-05", outcome: null}
+    expect:
+      rows:
+        - {clinic_id: C001, appointment_date: "2026-03-05", total_bookings: 5, cancelled: 1, attended: 2, no_shows: 1}
+
+  - name: test_makes_one_row_per_clinic_per_date
+    model: clinic_daily_metrics
+    given:
+      - input: ref('int_bookings')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_date: "2026-03-05"}
+          - {booking_id: b2, clinic_id: C001, appointment_date: "2026-03-06"}
+          - {booking_id: b3, clinic_id: C002, appointment_date: "2026-03-05"}
+    expect:
+      rows:
+        - {clinic_id: C001, appointment_date: "2026-03-05", total_bookings: 1}
+        - {clinic_id: C001, appointment_date: "2026-03-06", total_bookings: 1}
+        - {clinic_id: C002, appointment_date: "2026-03-05", total_bookings: 1}
+
+  - name: test_no_show_rate_ignores_cancelled_and_unresolved_bookings
+    model: clinic_daily_metrics
+    given:
+      - input: ref('int_bookings')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_date: "2026-03-05", outcome: arrived}
+          - {booking_id: b2, clinic_id: C001, appointment_date: "2026-03-05", outcome: arrived}
+          - {booking_id: b3, clinic_id: C001, appointment_date: "2026-03-05", outcome: no_show}
+          - {booking_id: b4, clinic_id: C001, appointment_date: "2026-03-05", outcome: cancelled}
+          - {booking_id: b5, clinic_id: C001, appointment_date: "2026-03-05", outcome: null}
+    expect:
+      rows:
+        - {clinic_id: C001, no_show_rate: 0.3333}
+
+  - name: test_no_show_rate_is_blank_when_nobody_attended_or_missed
+    model: clinic_daily_metrics
+    given:
+      - input: ref('int_bookings')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_date: "2026-03-05", outcome: cancelled}
+          - {booking_id: b2, clinic_id: C001, appointment_date: "2026-03-05", outcome: null}
+    expect:
+      rows:
+        - {clinic_id: C001, no_show_rate: null}
+
+  - name: test_averages_lead_time_over_all_bookings_to_two_decimal_places
+    model: clinic_daily_metrics
+    given:
+      - input: ref('int_bookings')
+        rows:
+          - {booking_id: b1, clinic_id: C001, appointment_date: "2026-03-05", outcome: arrived, lead_time_days: 1.0}
+          - {booking_id: b2, clinic_id: C001, appointment_date: "2026-03-05", outcome: cancelled, lead_time_days: 2.0}
+          - {booking_id: b3, clinic_id: C001, appointment_date: "2026-03-05", outcome: null, lead_time_days: 2.111}
+    expect:
+      rows:
+        - {clinic_id: C001, avg_lead_time_days: 1.70}
