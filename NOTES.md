@@ -347,3 +347,5 @@ specific handling.
   - `grilling`, for the decision interview;
   - `superpowers:requesting-code-review`, for the independent review agent;
   - TDD guidance, from my prompt and the article I linked.
+- **Session transcript:** `claude-session-transcript.txt`, exported from
+  Claude Code with `/export`.
