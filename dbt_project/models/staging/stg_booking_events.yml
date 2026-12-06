@@ -11,7 +11,15 @@ models:
       - name: booking_id
         data_tests: [not_null]
       - name: clinic_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          # Bookings at unknown clinics are excluded in int_bookings (no timezone).
+          - relationships:
+              arguments:
+                to: ref('stg_clinics')
+                field: clinic_id
+              config:
+                severity: warn
       - name: patient_id
         description: Pseudonymous. Only set on booked events. Not carried past staging.
       - name: event_type
